@@ -1,9 +1,9 @@
 {
     "dependencies": {
-        "communicator": 4
+        "communicator": 8
     },
     "id_name": "conductor_client",
-    "version": 4,
+    "version": 5,
     "author": "tom",
     "name": "Conductor Client",
     "description": ""

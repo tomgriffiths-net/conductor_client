@@ -1,169 +1,202 @@
 <?php
 class conductor_client{
-    public static function repeat(string $ip, int $port = 52000){
+    public static function innit():void{
+        cli::registerAlias("conductor_client","cc");
+    }
+    public static function command(string $command):void{
+        $command = explode(" ", $command);
+        if($command[0] === "connect"){
+            if(!isset($command[1])){
+                echo "IP not set!\n";
+                return;
+            }
+
+            $port = 8080;
+            if(isset($command[2])){
+                $port = intval($command[2]);
+            }
+
+            self::connect($command[1], $port);
+        }
+    }
+
+    /**
+     * Connects to a server and starts running jobs.
+     * @param string $serverIp The ip of the server.
+     * @param int $serverPort The port of the server.
+     * @return void
+     */
+    public static function connect(string $serverIp, int $serverPort=8080):void{
+        $errorGettingJob = false;
         $noJobLastTime = false;
+
         while(true){
-            $lastTime = time::stamp();
-            $jobData = self::getJob($ip, $port);
-            if(is_array($jobData)){
-                if(isset($jobData['id'])){
-                    $noJobLastTime = false;
-                    if(isset($jobData['action'])){
-                        if(is_string($jobData['action'])){
-                            $return = false;
-                            $error = false;
-                            try{
-                                echo "Executing " . $jobData['action'] . "\n";
-                                $return = eval('return ' . $jobData['action'] . ';');
-                            }
-                            catch(Throwable $throwable){
-                                $error = true;
-                                $return = false;
-                                echo "Error running " . $jobData['action'] . ": " . explode("\n",$throwable)[0] . "\n";
-                            }
-
-                            if(!self::updateJob($ip, $jobData['id'], $return, $error, $port)){
-                                echo "Failed to update job\n";
-                            }
-                        }
-                        else{
-                            echo "Job action is not a string\n";
-                        }
-                    }
-                    else{
-                        echo "No action specified\n";
-                    }
+            $jobData = self::getJob($serverIp, $serverPort);
+            if(!is_array($jobData)){
+                if($errorGettingJob === false){
+                    $errorGettingJob = true;
+                    mklog(2, "Error getting job information (retrying every 60 seconds)");
                 }
-                else{
-                    if($noJobLastTime === false){
-                        echo "No jobs available (retrying every 5 seconds)\n";
-                        $noJobLastTime = true;
-                    }
-                }
+                sleep(60);
+                continue;
             }
-            else{
-                echo "Error connecting to conductor server\n";
-            }
+            $errorGettingJob = false;
 
-            while((time::stamp() - $lastTime) < 5){
-                sleep(1);
+            if(!isset($jobData['id'])){
+                if($noJobLastTime === false){
+                    echo "No jobs available (retrying every 10 seconds)\n";
+                    $noJobLastTime = true;
+                }
+                sleep(10);
+                continue;
+            }
+            $noJobLastTime = false;
+
+            $jobReturn = null;
+            $jobError = true;
+
+            if(isset($jobData['action']) && is_string($jobData['action']) && !empty(trim($jobData['action']))){
+                try{
+                    mklog(1, "Running job " . $jobData['id']);
+                    $jobReturn = eval('return ' . $jobData['action'] . ';');
+                    $jobError = false;
+                }
+                catch(Throwable $throwable){
+                    mklog(2, "Failed to run job " . $jobData['id'] . ": " . explode("\n",$throwable)[0]);
+                }
             }
             
+            $failedToUpdateJob = false;
+            while(!self::finishJob($jobData['id'], $jobReturn, $jobError, $serverIp, $serverPort)){
+                if($failedToUpdateJob === false){
+                    mklog(2, "Failed to update job " . $jobData['id'] . " (retrying every 30 seconds)");
+                    $failedToUpdateJob = true;
+                }
+                sleep(30);
+            }
+            $failedToUpdateJob = false;
+            mklog(1, "Updated job " . $jobData['id']);
+
+            sleep(5);
+            
             if(is_file("temp/conductor_client/stop")){
-                mklog("general","Conductor Client: Stop file found, stopping",false);
+                mklog(1,"Stop file found, stopping");
                 return;
             }
         }
     }
-    public static function addJob(string $ip, string $function, int $port = 52000, bool|string $finishFunction = false):string|false{
-        $requirements = array();
-        $dotspos = strpos($function,"::");
-        if($dotspos !== false){
-            $package = substr($function,0,$dotspos);
-            $requirements[$package] = 1;
+    /**
+     * Adds a job to the server.
+     * @param string $function The function that is the job to do.
+     * @param array $requirements The required packages and package versions, package version can be 0 for currently installed version on this client.
+     * @param null|string $finishFunction An optional function for the server to run when the job is completed.
+     * @param null|string $target An optional target for the job.
+     * @param string $serverIp The servers ip.
+     * @param int $serverPort The servers port.
+     * @return null|string The job id on success or false on failure.
+     */
+    public static function addJob(string $function, array $requirements, ?string $finishFunction, ?string $target, string $serverIp, int $serverPort=8080):?string{
+        $loadedPackages = pkgmgr::getLoadedPackages();
+        foreach($requirements as $requirement => $requiredVersion){
+            if($requiredVersion < 1){
+                foreach($loadedPackages as $loadedPackage => $loadedPackageVersion){
+                    if($requirement === $loadedPackage){
+                        $requirements[$requirement] = $loadedPackageVersion;
+                        break;
+                    }
+                }
+            }
         }
 
-        $data = array(
-            "type"    => "addJob",
-            "payload" => array(
-                "requirements" => $requirements,
-                "action_type" => "function_string",
-                "action" => $function
-            )
-        );
+        $result = communicator_client::customAction("conductor_server", "addJob", [$function, $requirements, $finishFunction, $target], $serverIp, $serverPort);
 
-        if(is_string($finishFunction)){
-            $data['payload']['finish_function'] = $finishFunction;
+        if(!is_array($result)){
+            mklog(2, "Failed to communicate with server");
+            return false;
         }
-
-        $result = self::run($ip, $data, $port);
+        if(empty($result) || !isset($result['success']) || !is_bool($result['success'])){
+            mklog(2, "Got unexpected response from server");
+            return false;
+        }
 
         if($result['success']){
-            return $result['job_id'];
+            if(isset($result['job_id']) && is_string($result['job_id'])){
+                return $result['job_id'];
+            }
         }
+
+        if(!isset($result['error']) || !is_string($result['error'])){
+            $result['error'] = "Unknown error";
+        }
+        mklog(2, "Error from server: " . $result['error']);
         return false;
     }
-    public static function getJob(string $ip, int $port = 52000):array|false{
-        $data = array(
-            "abilities" => pkgmgr::getLoadedPackages()
-        );
+    /**
+     * Requests a job from conductor_server using communicator.
+     * @param string $ip The ip of the communicator server.
+     * @param int $port The port of the communicator server.
+     * @return null|array Job data on success, an empty array when there are no jobs available, null on error.
+     */
+    public static function getJob(string $serverIp, int $serverPort=8080):?array{
+        $result = communicator_client::customAction("conductor_server", "getJob", [pkgmgr::getLoadedPackages()], $serverIp, $serverPort);
 
-        $result = self::run($ip,array("type"=>"requestJob","payload"=>$data),$port);
+        if(!is_array($result)){
+            mklog(2, "Failed to communicate with server");
+            return null;
+        }
+
+        if(empty($result) || !isset($result['success']) || !is_bool($result['success'])){
+            mklog(2, "Got unexpected response from server");
+            return null;
+        }
+
         if($result['success']){
-            if(isset($result['job'])){
+            if(isset($result['job']) && is_array($result['job']) && isset($result['job']['id']) && is_string($result['job']['id'])){
+                mklog(1, "Received job " . $result['job']['id']);
                 return $result['job'];
             }
             else{
-                return array();
+                return [];
             }
         }
 
-        if(isset($result['error'])){
-            echo "Conductor error: " . $result['error'] . "\n";
+        if(!isset($result['error']) || !is_string($result['error'])){
+            $result['error'] = "Unknown error";
         }
-        return false;
-    }
-    public static function updateJob(string $ip, string $jobId, mixed $return, bool $error, int $port = 52000):bool{
-        $data = array(
-            "id" => $jobId,
-            "return" => $return,
-            "error_completing" => $error
-        );
 
-        $result = self::run($ip,array("type"=>"updateJob","payload"=>$data),$port);
+        mklog(2, "Error from server: " . $result['error']);
+        return null;
+    }
+    /**
+     * Mark a job as finished.
+     * @param string $jobId The job id to mark finished.
+     * @param mixed $jobReturn The job actions return value.
+     * @param bool $errorCompletingJob Weather there was an error completing the job.
+     * @param string $serverIp The server ip.
+     * @param int $serverPort The server port.
+     * @return bool Weather the server has marked the job as finished.
+     */
+    public static function finishJob(string $jobId, mixed $jobReturn, bool $errorCompletingJob, string $serverIp, int $serverPort=8080):bool{
+        $result = communicator_client::customAction("conductor_server", "finishJob", [$jobId, $jobReturn, $errorCompletingJob], $serverIp, $serverPort);
+        
+        if(!is_array($result)){
+            mklog(2, "Failed to communicate with server");
+            return false;
+        }
+
+        if(empty($result) || !isset($result['success']) || !is_bool($result['success'])){
+            mklog(2, "Got unexpected response from server");
+            return false;
+        }
+
         if($result['success']){
             return true;
         }
 
-        if(isset($result['error'])){
-            echo "Conductor error: " . $result['error'] . "\n";
+        if(!isset($result['error']) || !is_string($result['error'])){
+            $result['error'] = "Unknown error";
         }
+        mklog(2, "Error from server: " . $result['error']);
         return false;
-    }
-    public static function run(string $ip, array $data, int $port = 52000):array{
-        $socket = communicator::connect($ip,$port,false,$socketError,$socketErrorString);
-        if($socket !== false){
-            return self::execute($socket,$data);
-        }
-        return array("success"=>false,"error"=>"Unable to connect to " . $ip . ":" . $port);
-    }
-    private static function execute($socket, array $data):array{
-        $return = array("success"=>false);
-
-        if(!isset($data['type'])){
-            $return["error"] = "Type not set";
-            goto end;
-        }
-
-        if(!isset($data['payload'])){
-            $return["error"] = "Payload not set";
-            goto end;
-        }
-
-        $data['name'] = communicator::getName();
-        $data['password'] = communicator::getPasswordEncoded();
-
-        $data = base64_encode(json_encode($data));
-
-        if(!communicator::send($socket,$data)){
-            $return["error"] = "Error sending data";
-            goto end;
-        }
-
-        $result = communicator::receive($socket);
-        if($result === false){
-            $return["error"] = "Error receiving data";
-            goto end;
-        }
-
-        $result = json_decode(base64_decode($result),true);
-        if($result === null){
-            $return["error"] = "Empty response";
-            goto end;
-        }
-
-        end:
-        communicator::close($socket);
-        return $result;
     }
 }
