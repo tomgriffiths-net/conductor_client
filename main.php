@@ -1,7 +1,7 @@
 <?php
 class conductor_client{
-    public static function innit():void{
-        cli::registerAlias("conductor_client","cc");
+    public static function init():void{
+        cli::registerAlias("cc","conductor_client");
     }
     public static function command(string $command):void{
         $command = explode(" ", $command);
@@ -40,7 +40,10 @@ class conductor_client{
                 sleep(60);
                 continue;
             }
-            $errorGettingJob = false;
+            if($errorGettingJob){
+                mklog(1, "Connection to job server restored");
+                $errorGettingJob = false;
+            }
 
             if(!isset($jobData['id'])){
                 if($noJobLastTime === false){
@@ -141,18 +144,18 @@ class conductor_client{
         $result = communicator_client::customAction("conductor_server", "getJob", [pkgmgr::getLoadedPackages()], $serverIp, $serverPort);
 
         if(!is_array($result)){
-            mklog(2, "Failed to communicate with server");
+            mklog(0, "Failed to communicate with server");
             return null;
         }
 
         if(empty($result) || !isset($result['success']) || !is_bool($result['success'])){
-            mklog(2, "Got unexpected response from server");
+            mklog(0, "Received unexpected response from server");
             return null;
         }
 
         if($result['success']){
             if(isset($result['job']) && is_array($result['job']) && isset($result['job']['id']) && is_string($result['job']['id'])){
-                mklog(1, "Received job " . $result['job']['id']);
+                mklog(0, "Received job " . $result['job']['id']);
                 return $result['job'];
             }
             else{
@@ -164,7 +167,7 @@ class conductor_client{
             $result['error'] = "Unknown error";
         }
 
-        mklog(2, "Error from server: " . $result['error']);
+        mklog(0, "Error from server: " . $result['error']);
         return null;
     }
     /**
