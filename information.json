@@ -1,10 +1,16 @@
 {
-    "dependencies": {
-        "communicator": 8
-    },
-    "id_name": "conductor_client",
-    "version": 6,
-    "author": "tom",
+    "id": "conductor_client",
     "name": "Conductor Client",
-    "description": ""
+    "version": "1.6.1",
+    "author": "tom",
+    "description": "",
+    "dependencies": [
+        {
+            "id": "communicator_client",
+            "min": "1.10.1"
+        }
+    ],
+    "operatingSystems": [
+        "windows"
+    ]
 }

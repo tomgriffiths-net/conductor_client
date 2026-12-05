@@ -91,7 +91,7 @@ class conductor_client{
     /**
      * Adds a job to the server.
      * @param string $function The function that is the job to do.
-     * @param array $requirements The required packages and package versions, package version can be 0 for currently installed version on this client.
+     * @param array $requirements The required packages and package versions, package version can be "" for currently installed version on this client.
      * @param null|string $finishFunction An optional function for the server to run when the job is completed.
      * @param null|string $target An optional target for the job.
      * @param string $serverIp The servers ip.
@@ -99,14 +99,18 @@ class conductor_client{
      * @return null|string The job id on success or false on failure.
      */
     public static function addJob(string $function, array $requirements, ?string $finishFunction, ?string $target, string $serverIp, int $serverPort=8080):?string{
+        if(array_is_list($requirements)){
+            $requirements = array_fill_keys($requirements, "");
+        }
+    
         $loadedPackages = pkgmgr::getLoadedPackages();
-        foreach($requirements as $requirement => $requiredVersion){
-            if($requiredVersion < 1){
-                foreach($loadedPackages as $loadedPackage => $loadedPackageVersion){
-                    if($requirement === $loadedPackage){
-                        $requirements[$requirement] = $loadedPackageVersion;
-                        break;
-                    }
+        foreach($requirements as $requirement => &$requiredVersion){
+            if(empty($requiredVersion)){
+                if(isset($loadedPackages[$requirement])){
+                    $requiredVersion = $loadedPackages[$requirement];
+                }
+                else{
+                    $requiredVersion = "1.0.0";
                 }
             }
         }
