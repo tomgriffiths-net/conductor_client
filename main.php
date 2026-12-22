@@ -11,13 +11,53 @@ class conductor_client{
                 return;
             }
 
-            $port = 8080;
+            $port = 8090;
             if(isset($command[2])){
                 $port = intval($command[2]);
             }
 
             self::connect($command[1], $port);
         }
+        elseif($command[0] === "password"){
+            if(!isset($command[1])){
+                echo "Usage: conductor_client password <ip> [port]\n";
+                return;
+            }
+            $port = isset($command[2]) ? intval($command[2]) : 8090;
+            echo "communicator2 password of " . $command[1] . ":" . $port . " (empty to use this PC's own): ";
+            $password = trim((string) fgets(STDIN));
+            echo self::setServerPassword($command[1], $port, $password) ? "Saved\n" : "Failed to save\n";
+        }
+    }
+    /**
+     * Saves the communicator2 password of a PC running conductor_server, for when it isn't the same as this PC's own.
+     * Only a key worked out from it is saved.
+     *
+     * @param string $password The password, or "" to use this PC's own key again.
+     */
+    public static function setServerPassword(string $serverIp, int $serverPort, string $password):bool{
+        $keys = settings::read('serverKeys');
+        $keys = is_array($keys) ? $keys : [];
+        if($password === ""){
+            unset($keys[$serverIp . ":" . $serverPort]);
+        }
+        else{
+            $keys[$serverIp . ":" . $serverPort] = bin2hex(communicator2::keyFromPassword($password));
+        }
+        return settings::set('serverKeys', $keys, true);
+    }
+    /**
+     * Runs a conductor_server call on a PC, with the key saved for it (see setServerPassword()) or else this PC's own.
+     */
+    private static function call(string $action, array $args, string $serverIp, int $serverPort, int $logLevel=2):mixed{
+        $keys = settings::read('serverKeys');
+        $key = is_array($keys) && is_string($keys[$serverIp . ":" . $serverPort] ?? null) ? $keys[$serverIp . ":" . $serverPort] : null;
+        $result = communicator2::call("conductor_server." . $action, $args, $serverIp, $serverPort, $key, $error, 300);
+        if($error !== null){
+            mklog($logLevel, "conductor_server." . $action . " on " . $serverIp . ":" . $serverPort . " failed: " . $error . (str_contains($error, "wrong password") ? " (if that PC's communicator2 password isn't the same as this one's, save it with: conductor_client password " . $serverIp . " " . $serverPort . ")" : ""));
+            return null;
+        }
+        return $result;
     }
 
     /**
@@ -26,7 +66,7 @@ class conductor_client{
      * @param int $serverPort The port of the server.
      * @return void
      */
-    public static function connect(string $serverIp, int $serverPort=8080):void{
+    public static function connect(string $serverIp, int $serverPort=8090):void{
         $errorGettingJob = false;
         $noJobLastTime = false;
 
@@ -98,7 +138,7 @@ class conductor_client{
      * @param int $serverPort The servers port.
      * @return null|string The job id on success or false on failure.
      */
-    public static function addJob(string $function, array $requirements, ?string $finishFunction, ?string $target, string $serverIp, int $serverPort=8080):?string{
+    public static function addJob(string $function, array $requirements, ?string $finishFunction, ?string $target, string $serverIp, int $serverPort=8090):?string{
         if(array_is_list($requirements)){
             $requirements = array_fill_keys($requirements, "");
         }
@@ -115,7 +155,7 @@ class conductor_client{
             }
         }
 
-        $result = communicator_client::customAction("conductor_server", "addJob", [$function, $requirements, $finishFunction, $target], $serverIp, $serverPort);
+        $result = self::call("addJob", [$function, $requirements, $finishFunction, $target], $serverIp, $serverPort);
 
         if(!is_array($result)){
             mklog(2, "Failed to communicate with server");
@@ -139,13 +179,13 @@ class conductor_client{
         return false;
     }
     /**
-     * Requests a job from conductor_server using communicator.
-     * @param string $ip The ip of the communicator server.
-     * @param int $port The port of the communicator server.
+     * Requests a job from conductor_server through communicator2.
+     * @param string $serverIp The ip of the PC running conductor_server.
+     * @param int $serverPort The port of its communicator2_server.
      * @return null|array Job data on success, an empty array when there are no jobs available, null on error.
      */
-    public static function getJob(string $serverIp, int $serverPort=8080):?array{
-        $result = communicator_client::customAction("conductor_server", "getJob", [pkgmgr::getLoadedPackages()], $serverIp, $serverPort);
+    public static function getJob(string $serverIp, int $serverPort=8090):?array{
+        $result = self::call("getJob", [pkgmgr::getLoadedPackages()], $serverIp, $serverPort, 0);
 
         if(!is_array($result)){
             mklog(0, "Failed to communicate with server");
@@ -183,8 +223,8 @@ class conductor_client{
      * @param int $serverPort The server port.
      * @return bool Weather the server has marked the job as finished.
      */
-    public static function finishJob(string $jobId, mixed $jobReturn, bool $errorCompletingJob, string $serverIp, int $serverPort=8080):bool{
-        $result = communicator_client::customAction("conductor_server", "finishJob", [$jobId, $jobReturn, $errorCompletingJob], $serverIp, $serverPort);
+    public static function finishJob(string $jobId, mixed $jobReturn, bool $errorCompletingJob, string $serverIp, int $serverPort=8090):bool{
+        $result = self::call("finishJob", [$jobId, $jobReturn, $errorCompletingJob], $serverIp, $serverPort);
         
         if(!is_array($result)){
             mklog(2, "Failed to communicate with server");

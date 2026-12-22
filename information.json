@@ -1,17 +1,17 @@
 {
     "id": "conductor_client",
-    "version": "1.6.1",
+    "version": "2.0.0",
     "author": "tom",
     "name": "Conductor Client",
     "dependencies": [
         {
-            "id": "communicator_client",
-            "min": "1.10.1"
+            "id": "communicator2",
+            "min": "1.0.0"
         }
     ],
     "minCliVersion": "2.2.0",
     "minPhpVersion": "8.3.0",
     "operatingSystems": [],
     "architectures": [],
-    "description": ""
+    "description": "Talks to conductor_server 2.0.0 through communicator2 instead of the old communicator, on port 8090 by default. Jobs are given to this PC by its communicator2 name. If the PC running conductor_server has a different communicator2 password, save it with: conductor_client password <ip> [port]"
 }
